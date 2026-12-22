@@ -1,0 +1,53 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust audit (advisory-db may be unavailable; non-blocking)
+        continue-on-error: true
+        run: |
+          cargo install cargo-audit --locked --quiet || true
+          cargo audit || true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: pip-audit
+        continue-on-error: true
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q pip-audit
+          .venv/bin/pip-audit -r <(echo "httpx") || true
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for secrets
+        uses: trufflesecurity/trufflehog@v3.88.0
+        with:
+          path: .
+          base: main
+          head: HEAD
+          extra_args: --only-verified

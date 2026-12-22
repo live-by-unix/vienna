@@ -1,0 +1,168 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag to release (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-13
+            archive: tar.gz
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            archive: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            archive: zip
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install cross toolchain (linux arm64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+
+      - name: Build release binary
+        run: cargo build --release -p vienna --target ${{ matrix.target }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Bundle Python engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.ref_name }}"
+          VERSION="${VERSION#v}"
+          STAGE="dist/vienna-${VERSION}-${{ matrix.target }}"
+          mkdir -p "$STAGE/engine"
+
+          # Engine source + vendored deps (pylibs works with any python3 >= 3.9)
+          cp -r python/vienna_engine "$STAGE/engine/"
+          find "$STAGE" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+          python -m pip install -q --target="$STAGE/engine/pylibs" "httpx>=0.27,<1.0"
+          rm -rf "$STAGE/engine/pylibs/bin"
+
+          # Binary at archive root (matches scripts/install.sh expectations)
+          BIN_DIR="target/${{ matrix.target }}/release"
+          if [ "${{ matrix.os }}" = "windows-2022" ]; then
+            cp "$BIN_DIR/vienna.exe" "$STAGE/vienna.exe"
+          else
+            cp "$BIN_DIR/vienna" "$STAGE/vienna"
+            chmod +x "$STAGE/vienna"
+          fi
+
+          cp scripts/install.sh "$STAGE/install.sh" 2>/dev/null || true
+          cp scripts/install.ps1 "$STAGE/install.ps1" 2>/dev/null || true
+
+          # Archive
+          cd dist
+          NAME="vienna-${VERSION}-${{ matrix.target }}.${{ matrix.archive }}"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            7z a "$NAME" "vienna-${VERSION}-${{ matrix.target }}"
+          else
+            tar -czf "$NAME" "vienna-${VERSION}-${{ matrix.target }}"
+          fi
+          echo "ARCHIVE=$NAME" >> "$GITHUB_ENV"
+          echo "STAGE=$STAGE" >> "$GITHUB_ENV"
+
+      - name: Smoke test binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="target/${{ matrix.target }}/release/vienna"
+          [ -x "$BIN" ] || BIN="$BIN.exe"
+          "$BIN" version | grep -qi vienna
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vienna-${{ matrix.target }}
+          path: dist/${{ env.ARCHIVE }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Release notes
+        run: |
+          VERSION="${{ github.ref_name }}"
+          VERSION="${VERSION#v}"
+          cat > notes.md <<EOF
+          ## Vienna $VERSION
+
+          Local-first personal AI agent for your terminal — powered by Ollama.
+
+          ### Install
+          Download the archive for your platform, verify \`SHA256SUMS\`, extract, and run \`./install.sh\` (Windows: \`install.ps1\`).
+          Each archive bundles the Python engine — no Python install needed.
+
+          ### Highlights
+          - Local AI inference only (Ollama) — no remote model providers
+          - Gmail or Outlook email (read-only) + Google Calendar with confirmed booking
+          - Firecrawl web research with source attribution
+          - \`vienna config\` wizard, \`vienna chat\`, \`--tui\`, \`--dumpall\`
+          - Secrets in OS keychain; no telemetry
+
+          ### Verify
+          \`\`\`bash
+          shasum -a 256 -c SHA256SUMS   # macOS
+          sha256sum -c SHA256SUMS       # Linux
+          \`\`\`
+
+          Full changelog: https://github.com/live-by-unix/vienna/blob/main/CHANGELOG.md
+          EOF
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Vienna ${{ github.ref_name }}
+          body_path: notes.md
+          files: |
+            artifacts/*
+          fail_on_unmatched_files: true

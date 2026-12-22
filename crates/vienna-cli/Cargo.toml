@@ -1,0 +1,34 @@
+[package]
+name = "vienna"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Vienna — your life. your data. your AI. A local-first personal AI agent for your terminal."
+
+[[bin]]
+name = "vienna"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+thiserror = "2"
+clap = { version = "4", features = ["derive", "cargo"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "io-std"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+directories = "6"
+crossterm = "0.28"
+ratatui = "0.29"
+chrono = { version = "0.4", features = ["serde"] }
+toml = "0.8"
+indicatif = "0.17"
+unicode-width = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

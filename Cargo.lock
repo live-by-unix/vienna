@@ -2108,6 +2108,7 @@ dependencies = [
  "directories",
  "indicatif",
  "keyring",
+ "libc",
  "ratatui",
  "reqwest",
  "rusqlite",

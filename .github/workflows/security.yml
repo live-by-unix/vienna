@@ -44,10 +44,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Scan for secrets
+      - name: Scan PR commits for secrets
+        if: github.event_name == 'pull_request'
         uses: trufflesecurity/trufflehog@v3.88.0
         with:
           path: .
-          base: main
-          head: HEAD
+          base: ${{ github.event.pull_request.base.sha }}
+          head: ${{ github.event.pull_request.head.sha }}
+          extra_args: --only-verified
+
+      - name: Full secret scan (scheduled)
+        if: github.event_name == 'schedule'
+        uses: trufflesecurity/trufflehog@v3.88.0
+        with:
+          path: .
           extra_args: --only-verified

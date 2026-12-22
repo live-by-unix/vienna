@@ -19,6 +19,13 @@ use error::{exit, ViennaError};
 
 #[tokio::main]
 async fn main() {
+    // Restore default SIGPIPE handling so piping to `head`/`grep -q` exits
+    // silently like a normal Unix tool instead of panicking on EPIPE.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
